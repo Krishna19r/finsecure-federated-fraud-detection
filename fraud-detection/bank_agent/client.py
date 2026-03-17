@@ -31,8 +31,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import flwr as fl
+from flwr.client import NumPyClient, start_numpy_client
 import xgboost as xgb
 from sklearn.neural_network import MLPClassifier
+from sklearn.neural_network import MLPRegressor
 from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import (
@@ -99,20 +101,26 @@ _MLP_N_ARRAYS = len(mlp.coefs_) + len(mlp.intercepts_)
 # We use two MLPs: encoder (input→bottleneck) and decoder (bottleneck→input).
 # Flower sends their weights; FedAvg averages them across banks.
 # Anomaly score = mean squared reconstruction error.
-encoder = MLPClassifier(
-    hidden_layer_sizes=(32, AE_HIDDEN),
-    activation="relu",
-    max_iter=20,
-    warm_start=True,
-    random_state=42,
-)
-decoder = MLPClassifier(
-    hidden_layer_sizes=(32, N_FEATURES),
-    activation="relu",
-    max_iter=20,
-    warm_start=True,
-    random_state=42,
-)
+# NOTE: MIGHT SOME CHANGES
+#encoder = MLPClassifier(
+#    hidden_layer_sizes=(32, AE_HIDDEN),
+#    activation="relu",
+#    max_iter=20,
+#    warm_start=True,
+#    random_state=42,
+#)
+#decoder = MLPClassifier(
+#    hidden_layer_sizes=(32, N_FEATURES),
+#    activation="relu",
+#    max_iter=20,
+#    warm_start=True,
+#    random_state=42,
+#)
+
+INPUT_DIM = X_train_normal.shape[1]  # should be 15
+
+encoder = MLPRegressor(hidden_layer_sizes=(8,), max_iter=50)
+decoder = MLPRegressor(hidden_layer_sizes=(INPUT_DIM,), max_iter=50)
 
 def _ae_encode(X: np.ndarray) -> np.ndarray:
     """Forward pass through encoder layers only (no final activation)."""
@@ -133,9 +141,15 @@ def _ae_decode(h: np.ndarray) -> np.ndarray:
     return out
 
 def _ae_reconstruction_error(X: np.ndarray) -> np.ndarray:
-    """Per-sample MSE between input and reconstruction."""
-    recon = _ae_decode(_ae_encode(X))
-    return np.mean((X - recon) ** 2, axis=1)
+    encoded = _ae_encode(X)
+    decoded = _ae_decode(encoded)
+
+    # If decoder output is smaller, pad it to match input
+    if decoded.shape[1] != X.shape[1]:
+        pad_width = X.shape[1] - decoded.shape[1]
+        decoded = np.pad(decoded, ((0, 0), (0, pad_width)))
+
+    return np.mean((X - decoded) ** 2, axis=1)
 
 def _train_ae(n_epochs: int = 5) -> None:
     """
@@ -153,7 +167,7 @@ def _train_ae(n_epochs: int = 5) -> None:
 
     encoder.fit(X_train_normal, target.argmax(axis=1))  # dummy y for API compat
     decoded_input = _ae_encode(X_train_normal)
-    decoder.fit(decoded_input, X_train_normal[:, 0].astype(int))  # dummy y
+    decoder.fit(decoded_input, X_train_normal)
 
 _train_ae()
 _AE_N_ARRAYS = len(encoder.coefs_) + len(encoder.intercepts_) + \
@@ -181,10 +195,10 @@ xgb_model.fit(X_train_s, y_train, verbose=False)
 
 # ── Weight serialisation helpers ──────────────────────────────────────────────
 
-def _get_mlp_weights(m: MLPClassifier) -> list[np.ndarray]:
+def _get_mlp_weights(m: MLPClassifier | MLPRegressor) -> list[np.ndarray]:
     return [*m.coefs_, *m.intercepts_]
 
-def _set_mlp_weights(m: MLPClassifier, arrays: list[np.ndarray]) -> None:
+def _set_mlp_weights(m: MLPClassifier | MLPRegressor, arrays: list[np.ndarray]) -> None:
     n = len(m.coefs_)
     m.coefs_      = list(arrays[:n])
     m.intercepts_ = list(arrays[n:n + len(m.intercepts_)])
@@ -249,8 +263,7 @@ def _evaluate_all() -> dict:
 
 
 # ── Flower client ─────────────────────────────────────────────────────────────
-
-class MultiModelClient(fl.client.NumPyClient):
+class MultiModelClient(NumPyClient):
     """
     Sends all 3 model weights in one Flower parameters call.
     Layout:
@@ -348,7 +361,7 @@ class MultiModelClient(fl.client.NumPyClient):
 
 def main():
     print(f"[{BANK_ID}] Connecting to FL server at {SERVER_ADDRESS}…", flush=True)
-    fl.client.start_numpy_client(server_address=SERVER_ADDRESS, client=MultiModelClient())
+    start_numpy_client(server_address=SERVER_ADDRESS, client=MultiModelClient())
     print(f"[{BANK_ID}] Training complete.", flush=True)
 
 
