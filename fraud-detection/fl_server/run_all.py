@@ -150,8 +150,8 @@ def main():
     threads.append(server_thread)
 
     # Wait for server to be ready
-    print("  Waiting 4s for server to initialise...\n", flush=True)
-    time.sleep(4)
+    print("  Waiting 10s for server to initialise...\n", flush=True)
+    time.sleep(10)
 
     if server_proc.poll() is not None:
         print(

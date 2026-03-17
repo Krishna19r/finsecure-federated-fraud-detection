@@ -30,7 +30,6 @@ Metrics saved to training_log.json every round:
 
 from __future__ import annotations
 
-import io
 import json
 import pickle
 from pathlib import Path
@@ -38,6 +37,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import flwr as fl
+from flwr.server import start_server, ServerConfig
 from flwr.common import (
     FitRes, EvaluateRes, Metrics, Parameters, Scalar,
     parameters_to_ndarrays, ndarrays_to_parameters,
@@ -47,6 +47,11 @@ from flwr.server.strategy import FedAvg
 
 LOG_PATH   = Path(__file__).parent / "training_log.json"
 MODEL_PATH = Path(__file__).parent / "global_models.json"
+
+MLP_PATH = Path(__file__).parent / "mlp_model.pkl"
+AE_ENCODER_PATH = Path(__file__).parent / "ae_encoder.pkl"
+AE_DECODER_PATH = Path(__file__).parent / "ae_decoder.pkl"
+XGB_PATH = Path(__file__).parent / "xgb_models.pkl"
 
 if LOG_PATH.exists():
     LOG_PATH.unlink()
@@ -62,7 +67,7 @@ def _weighted_avg(metrics: List[Tuple[int, Metrics]]) -> Metrics:
     total = sum(int(n) for n, _ in metrics)
     if total == 0:
         return {}
-    out: Dict[str, float] = {}
+    out: Dict[str, Scalar] = {}
     sample_m = metrics[0][1] if metrics else {}
     for key in sample_m:
         try:
@@ -141,7 +146,7 @@ class MultiModelFedAvg(FedAvg):
 
         # ── Save global models after final round ──────────────────────
         if server_round == 5:
-            _save_global_models(agg_params, server_round)
+            _save_global_models(agg_params, server_round, self.mlp_n, self.ae_n)
 
         return agg_params, agg_metrics
 
@@ -200,23 +205,39 @@ class MultiModelFedAvg(FedAvg):
         return agg_loss, agg_metrics
 
 
-def _save_global_models(params: Parameters, server_round: int) -> None:
+def _save_global_models(params: Parameters, server_round: int, mlp_n: int, ae_n: int) -> None:
     """Save aggregated MLP/AE weights + XGB model count."""
     arrays = parameters_to_ndarrays(params)
-    model_data = {
-        "round":          server_round,
-        "n_parameter_arrays": len(arrays),
-        "xgb_bank_models":    len(_xgb_bank_models),
-        "note": (
-            "MLP + AE weights as nested lists. "
-            "XGBoost models are stored per-bank in memory "
-            "and soft-voted at inference time."
-        ),
-    }
-    MODEL_PATH.write_text(json.dumps(model_data, indent=2))
-    print(f"\n✓ Global models saved → {MODEL_PATH}")
-    print(f"✓ Training log saved  → {LOG_PATH}")
-    print(f"  XGBoost models from {len(_xgb_bank_models)} bank(s) ready for soft-voting.")
+
+    # ── Split arrays ─────────────────────────────────────
+    mlp_arrays = arrays[:mlp_n]
+    ae_arrays  = arrays[mlp_n:mlp_n + ae_n]
+
+    # Split AE into encoder + decoder
+    # (same logic as client)
+    half = len(ae_arrays) // 2
+    ae_encoder_arrays = ae_arrays[:half]
+    ae_decoder_arrays = ae_arrays[half:]
+
+    # ── Save MLP ─────────────────────────────────────────
+    with open(MLP_PATH, "wb") as f:
+        pickle.dump(mlp_arrays, f)
+
+    # ── Save AE ──────────────────────────────────────────
+    with open(AE_ENCODER_PATH, "wb") as f:
+        pickle.dump(ae_encoder_arrays, f)
+
+    with open(AE_DECODER_PATH, "wb") as f:
+        pickle.dump(ae_decoder_arrays, f)
+
+    # ── Save XGBoost models ──────────────────────────────
+    with open(XGB_PATH, "wb") as f:
+        pickle.dump(_xgb_bank_models, f)
+
+    print(f"\n✓ Saved MLP → {MLP_PATH}")
+    print(f"✓ Saved AE encoder → {AE_ENCODER_PATH}")
+    print(f"✓ Saved AE decoder → {AE_DECODER_PATH}")
+    print(f"✓ Saved XGB models → {XGB_PATH}")
 
 
 def main():
@@ -247,9 +268,9 @@ def main():
         fit_metrics_aggregation_fn=_weighted_avg,
     )
 
-    fl.server.start_server(
+    start_server(
         server_address="0.0.0.0:8080",
-        config=fl.server.ServerConfig(num_rounds=5),
+        config=ServerConfig(num_rounds=5),
         strategy=strategy,
     )
 
