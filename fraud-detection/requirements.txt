@@ -19,10 +19,10 @@ fastapi==0.111.0
 uvicorn[standard]==0.29.0
 pydantic>=2.0
 
-# ── Notebooks (optional) ──────────────────────────────────────────────────────
+# ── Notebooks ──────────────────────────────────────────────────────
 ipykernel==7.2.0
 matplotlib==3.10.8
 seaborn==0.13.2
 
-# ── Deep learning (optional — only needed if running auto_encoder.ipynb) ──────
-# tensorflow==2.21.0
+# ── Deep learning ──────
+tensorflow==2.21.0
