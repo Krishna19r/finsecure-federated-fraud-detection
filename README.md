@@ -342,7 +342,7 @@ jupyter notebook
 | XGBoost | xgboost, scikit-learn |
 | Graph Analytics | NetworkX |
 | Backend API | FastAPI + Uvicorn |
-| Frontend | React 18, TypeScript, Vite |
+| Frontend | React 18, JavaScript, Vite |
 | Graph Visualisation | Sigma.js |
 | Charts | Recharts |
 | Data Processing | Pandas, NumPy |
